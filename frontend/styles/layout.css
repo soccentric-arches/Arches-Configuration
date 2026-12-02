@@ -1,0 +1,397 @@
+/* App shell: fixed sidebar + topbar + scrollable content column. */
+
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  max-width: calc(var(--sidebar-width) + var(--content-max-width));
+  margin: 0 auto;
+}
+
+/* ── Sidebar ───────────────────────────────────────────────────────────────── */
+.sidebar {
+  width: var(--sidebar-width);
+  flex: 0 0 auto;
+  /* No background by design — the sidebar floats over the page; the blur
+     keeps it legible when content scrolls underneath. */
+  background: transparent;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-right: none;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  box-shadow: none;
+  transition: width var(--duration-normal) var(--ease);
+  z-index: 30;
+}
+
+.sidebar-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: calc(60px + var(--space-3)) var(--space-3) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebar-section-label {
+  padding: var(--space-5) var(--space-2) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--sidebar-muted);
+  white-space: nowrap;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--sidebar-foreground);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  position: relative;
+  transition: background var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
+}
+
+.sidebar-link svg {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  opacity: .75;
+}
+
+.sidebar-link:hover {
+  background: var(--sidebar-hover-bg);
+  box-shadow: var(--shadow-xs);
+}
+
+.sidebar-link.active {
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active-foreground);
+}
+
+.sidebar-link.active svg {
+  opacity: 1;
+}
+
+.sidebar-link .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Collapse/expand lives at the sidebar's foot — it belongs to the sidebar,
+   not the main-page topbar (which occludes the sidebar's top 60px anyway). */
+.sidebar-footer {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sidebar-muted);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+}
+
+.sidebar-toggle:hover {
+  background: var(--sidebar-hover-bg);
+  color: var(--sidebar-foreground);
+}
+
+.sidebar-toggle svg {
+  transition: transform var(--duration-normal) var(--ease);
+}
+
+/* Collapsed (icon-only) state, toggled via body class. */
+.app-shell.sidebar-collapsed .sidebar {
+  width: var(--sidebar-width-collapsed);
+}
+
+.app-shell.sidebar-collapsed .sidebar-link .label,
+.app-shell.sidebar-collapsed .sidebar-section-label {
+  display: none;
+}
+
+.app-shell.sidebar-collapsed .sidebar-link {
+  justify-content: center;
+}
+
+.app-shell.sidebar-collapsed .sidebar-link svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+
+/* Collapsed: center the toggle in the narrow rail and flip the chevron. */
+.app-shell.sidebar-collapsed .sidebar-footer {
+  justify-content: center;
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
+
+.app-shell.sidebar-collapsed .sidebar-toggle svg {
+  transform: rotate(180deg);
+}
+
+/* ── Main column ─────────────────────────────────────────────────────────── */
+.main-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 60px;
+}
+
+.topbar {
+  height: 60px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 max(var(--space-5), calc((100vw - var(--content-max-width) - var(--sidebar-width)) / 2 + var(--space-5))) 0 max(var(--space-5), calc((100vw - var(--content-max-width) - var(--sidebar-width)) / 2 + var(--space-5)));
+  border-bottom: none;
+  /* Glass header: translucent + blur, so scrolled content melts under it. */
+  background: color-mix(in srgb, var(--muted) 62%, transparent);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 40;
+  transition: background-color var(--duration-slow) var(--ease), border-color var(--duration-slow) var(--ease);
+}
+
+/* Brand doubles as the home button; the board identity line sits under the
+   app name (filled by Topbar.setBoard from GET /api/v1/system/info). */
+.topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: var(--sidebar-width);
+  padding-right: var(--space-5);
+  border-right: none;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  background: none;
+  border: none;
+  padding-top: 0;
+  padding-bottom: 0;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+.topbar-brand .logo-mark {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.topbar-brand .brand-text {
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.topbar-brand:hover .brand-text {
+  color: var(--primary);
+}
+
+.topbar-brand:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.brand-text-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.15;
+  min-width: 0;
+}
+
+.brand-sub {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+
+.topbar .page-title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.topbar-heading {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.topbar .spacer {
+  flex: 1 1 auto;
+}
+
+/* ── Content column ─────────────────────────────────────────────────────────── */
+.content {
+  flex: 1 1 auto;
+  padding: var(--space-6) clamp(var(--space-4), 4vw, var(--space-8));
+  max-width: var(--content-max-width);
+  width: 100%;
+  margin: 0 auto;
+}
+
+.page-surface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.page-surface>.page-header,
+.page-surface>.card,
+.page-surface>.card-grid,
+.page-surface>.empty-state {
+  margin-bottom: 0;
+}
+
+/* ── Segmented light/dark switch (components/theme-switch.js) ────────────── */
+.theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--card) 76%, transparent);
+  flex: 0 0 auto;
+}
+
+.theme-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
+}
+
+.theme-opt:hover {
+  color: var(--foreground);
+}
+
+.theme-opt-active {
+  background: var(--accent);
+  color: var(--foreground);
+  box-shadow: var(--shadow-xs);
+}
+
+/* Mobile: hamburger lives in the topbar; the sidebar becomes a drawer. */
+.sidebar-mobile-toggle {
+  display: none !important;
+}
+
+.sidebar-scrim {
+  display: none;
+}
+
+/* ── Mobile ─────────────────────────────────────────────────────────────────── */
+@media (max-width: 880px) {
+  .topbar {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .topbar-brand {
+    min-width: auto;
+    padding-right: var(--space-3);
+  }
+
+  .topbar-brand .brand-text {
+    display: none;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .theme-opt-label {
+    display: none;
+  }
+
+  .theme-opt {
+    padding: 3px 7px;
+  }
+
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .app-shell.sidebar-open .sidebar {
+    transform: translateX(0);
+  }
+
+  .app-shell.sidebar-open .sidebar-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 20, 30, .35);
+    z-index: 25;
+  }
+
+  /* The drawer closes via the scrim — no collapse control inside it. */
+  .sidebar-footer {
+    display: none;
+  }
+
+  .sidebar-mobile-toggle {
+    display: inline-flex !important;
+  }
+}
+
+@media (min-width: 881px) {
+  .sidebar-mobile-toggle {
+    display: none !important;
+  }
+}
