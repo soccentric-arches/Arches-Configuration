@@ -26,7 +26,7 @@
 # and cross targets declared in rust-toolchain.toml (spec §6 host/CI parity).
 # Idempotent — safe to re-run. Needs network access to static.rust-lang.org /
 # sh.rustup.rs; not usable in network-restricted sandboxes.
-.DEFAULT_GOAL := help
+.DEFAULT_GOAL := all
 
 toolchain: ## Install rustup + the exact pinned toolchain (one-time host setup)
 	@set -e; \
@@ -165,3 +165,6 @@ help: ## Show this help
 	@printf '\n'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_.\/-]+:.*?## / { printf "    \033[36m%-24s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 	@printf '\n'
+
+# Default target: Docker build
+all: build
