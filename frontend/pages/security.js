@@ -9,7 +9,6 @@ import { Toggle } from '../components/toggle.js';
 import { Button } from '../components/button.js';
 import { Table } from '../components/table.js';
 import { Badge } from '../components/badge.js';
-import { DataItem } from '../components/data-item.js';
 import { EmptyState } from '../components/empty-state.js';
 import { confirmDialog, formDialog, infoDialog } from '../components/modal.js';
 import { ActionList, ActionRow } from '../components/action-row.js';
@@ -35,11 +34,6 @@ export async function render(api, store) {
   const plainHttp = Toggle({ label: 'Allow plain HTTP (first-boot opt-in)', checked: sec.allow_plain_http });
   const wgEn = Toggle({ label: 'WireGuard enabled', checked: sec.wireguard && sec.wireguard.enabled });
   const wgPort = Field({ label: 'WireGuard port', type: 'number', value: sec.wireguard && sec.wireguard.port });
-  // Enable-before-configure: the WireGuard enable toggle locks the port (the
-  // server rejects configuration writes while WireGuard stays disabled).
-  const syncWgLock = () => { wgPort.input.disabled = !wgEn.get(); };
-  wgEn.input.addEventListener('change', syncWgLock);
-  syncWgLock();
 
   const configCard = Card({
     title: 'Security config',
@@ -58,7 +52,8 @@ export async function render(api, store) {
         },
       }, 'Save'))),
   }, idle.wrap, plainHttp.wrap, el('div', { class: 'toggle-stack' }, wgEn.wrap), wgPort.wrap,
-    DataItem(wg.public_key ? el('code', { class: 'mono' }, wg.public_key) : Badge(wg.has_private_key ? 'key present, no peer' : 'not generated yet', 'neutral'), 'WireGuard public key'));
+    el('div', { class: 'row' }, el('span', { class: 'muted text-sm' }, 'WireGuard public key:'),
+      wg.public_key ? el('code', { class: 'mono' }, wg.public_key) : Badge(wg.has_private_key ? 'key present, no peer' : 'not generated yet', 'neutral')));
 
   // ---------- TLS identity: customer cert/key upload + CSR generator ----------
   const tlsCert = Field({ label: 'Certificate (PEM)', type: 'textarea', placeholder: '-----BEGIN CERTIFICATE-----\n…', help: 'Leaf cert first, then any intermediates. Replaces the self-signed identity.' });
@@ -72,7 +67,7 @@ export async function render(api, store) {
         try {
           await api.post('/api/v1/security/tls', { cert: tlsCert.get(), key: tlsKey.get() });
           tlsCert.set(''); tlsKey.set('');
-          await infoDialog({ title: 'Identity updated', body: el('div', { class: 'stack text-sm' }, el('p', {}, 'The cert/key pair was validated and written. Restart the XConfig daemon (or reboot) for it to take effect — the running listener still serves the previous cert.'), el('p', { class: 'muted' }, 'A mismatched pair is rejected before anything is written, so a bad upload cannot break TLS on the next boot.')) });
+          await infoDialog({ title: 'Identity updated', body: el('div', { class: 'stack text-sm' }, el('p', {}, 'The cert/key pair was validated and written. Restart the WebConfig daemon (or reboot) for it to take effect — the running listener still serves the previous cert.'), el('p', { class: 'muted' }, 'A mismatched pair is rejected before anything is written, so a bad upload cannot break TLS on the next boot.')) });
           store.toast('TLS identity updated', 'success');
         } catch (e) { store.toast(e.message, 'error'); }
       },
@@ -81,7 +76,7 @@ export async function render(api, store) {
 
   const cn = Field({ label: 'Common name', placeholder: 'device.example.com' });
   const csrOutput = el('div', { hidden: true });
-  const csrCard = Card({ title: 'Generate CSR', subtitle: 'For a customer CA to sign — no OpenSSL involved (rustls/rcgen).' },
+  const csrCard = Card({ title: 'Generate CSR', subtitle: 'For a customer CA to sign.' },
     cn.wrap,
     ActionList(ActionRow('Generate CSR', 'Create a certificate signing request and private key for the supplied common name.', Button({
       onClick: async () => {
@@ -109,7 +104,7 @@ export async function render(api, store) {
   ]);
   const certsCard = Card({
     title: 'Certificates',
-    subtitle: 'CA + client certs for MQTT/VPN, stored on the device and referenced elsewhere. Expiry feeds the alert engine.',
+    subtitle: 'CA and client certificates for MQTT and VPN. Expiry dates feed the certificate alarm.',
     footer: ActionList(ActionRow('Upload certificate', 'Add a CA or client cert to the device store. The PEM is validated before it is saved.', Button({
       onClick: async () => {
         const v = await formDialog({
@@ -134,13 +129,13 @@ export async function render(api, store) {
   // ---------- Exposure (read-only) ----------
   const exposureCard = Card({ title: 'Exposure', subtitle: 'Effective UI reachability and open services by interface.' },
     el('div', { class: 'field-row' },
-      DataItem(Badge(exposure.ui_always_reachable ? 'yes' : 'no', exposure.ui_always_reachable ? 'info' : 'neutral'), 'UI reachability', 'The XConfig interface remains reachable for local recovery.'),
-      DataItem(Badge(exposure.plain_http ? 'allowed' : 'blocked', exposure.plain_http ? 'warning' : 'success'), 'Plain HTTP', 'Whether unencrypted HTTP access is permitted.')),
+      el('div', {}, el('div', { class: 'field-label' }, 'UI reachability'), el('div', { class: 'field-help' }, 'The WebConfig interface remains reachable for local recovery.'), Badge(exposure.ui_always_reachable ? 'yes' : 'no', exposure.ui_always_reachable ? 'info' : 'neutral')),
+      el('div', {}, el('div', { class: 'field-label' }, 'Plain HTTP'), el('div', { class: 'field-help' }, 'Whether unencrypted HTTP access is permitted.'), Badge(exposure.plain_http ? 'allowed' : 'blocked', exposure.plain_http ? 'warning' : 'success'))),
     el('div', { class: 'stack' }, ...(exposure.per_interface || []).map(p =>
       el('div', { class: 'row text-sm' }, el('strong', {}, p.interface + ':'), (p.open_services || []).join(', ') || 'none'))));
 
   return el('div', {},
-    el('div', { class: 'page-header' }, el('h1', {}, 'Security'), el('p', {}, 'Sessions, WireGuard, TLS, and exposure/trust posture.')),
+    el('div', { class: 'page-header' }, el('h1', {}, 'Security')),
     configCard,
     el('div', { class: 'card-grid' }, tlsCard, csrCard, certsCard, exposureCard));
 }

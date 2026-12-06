@@ -1,114 +1,57 @@
 # SoCcentric WebConfig — top-level Makefile.
 #
-# Per SoCcentric global CLAUDE.md §12, the repo-root Makefile is the single
-# entry point for build/test/lint, wrapping the underlying tool (cargo). The
-# git workflows (§9 step 6) run `make build && make test && make lint`.
+# The repo-root Makefile is the single entry point for build/test/lint.
+# Everything compiles inside Docker (docker/Dockerfile), so a stock host needs
+# only make and Docker: no compiler, no libraries, no sudo.
 #
 # Targets:
-#   make toolchain  — install rustup + the exact pinned toolchain (one-time
-#                     host setup; see rust-toolchain.toml)
-#   make build      — build the production webconfigd Docker image (fleet
-#                     default). Cross builds (arm64/armv7) and container
-#                     logs/clean live in docker/Makefile: make -C docker …
-#   make run        — run the webconfigd container, publish 8443 on the LAN
-#                     (UI at https://<host-ip>:8443; stop with make stop)
-#   make test       — engine + HTTP integration tests (fake sysroot, no HW)
-#   make lint       — clippy + rustfmt --check
+#   make build      — build the production webconfigd Docker image
+#   make test       — engine + HTTP tests (fake sysroot, no hardware)
+#   make lint       — cppcheck + clang-format check
 #   make fmt        — format in place
-#   make check      — validation gate: build && test && lint
-#   make vendor     — (re)generate the vendored offline crate tarball
-#   make release-artifacts — package release tarballs + checksums for Yocto
-#   make run-mock   — run against a tempdir fake sysroot (mock backends, no HW)
+#   make run        — run the image with persistent state in ./data
+#   make run-mock   — run the image against a throw-away fake sysroot
 #   make stop       — stop the process listening on the WebConfig TCP port
-#   make clean      — remove target/
-
-# Install rustup (if missing) plus the exact pinned toolchain, components,
-# and cross targets declared in rust-toolchain.toml (spec §6 host/CI parity).
-# Idempotent — safe to re-run. Needs network access to static.rust-lang.org /
-# sh.rustup.rs; not usable in network-restricted sandboxes.
+#   make clean      — remove build directories
 .DEFAULT_GOAL := all
 
-toolchain: ## Install rustup + the exact pinned toolchain (one-time host setup)
-	@set -e; \
-	export PATH="$$HOME/.cargo/bin:$$PATH"; \
-	if ! command -v rustup >/dev/null 2>&1; then \
-		echo "==> rustup not found; installing"; \
-		curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-			| sh -s -- -y --default-toolchain none --profile minimal; \
-	fi; \
-	echo "==> installing toolchain $(RUST_CHANNEL) (rustfmt, clippy)"; \
-	rustup toolchain install $(RUST_CHANNEL) --profile minimal \
-		--component rustfmt --component clippy; \
-	echo "==> adding cross targets: $(TARGETS)"; \
-	rustup target add --toolchain $(RUST_CHANNEL) $(TARGETS); \
-	echo "==> ready: $$(rustup run $(RUST_CHANNEL) rustc --version)"
-
-# Prefer the standard rustup installation even when the caller's shell has not
-# sourced ~/.cargo/env; an explicit CARGO override still takes precedence.
-# Default build path is Docker: docker/rust-build.Dockerfile (official Rust
-# image at the pinned channel + protoc) ships cargo, rustfmt, clippy, a linker, so a stock host needs
-# only make + Docker (no sudo). BUILD_IN_DOCKER=0 uses the host toolchain.
-# RUSTUP_TOOLCHAIN stops rustup from installing the file's extra cross targets
-# into the image's read-only toolchain; `run` always uses the host toolchain (needs real host access).
-BUILD_IN_DOCKER ?= 1
-RUST_IMAGE ?= arches-configuration-build:$(RUST_CHANNEL)
+BUILD_IMAGE ?= arches-configuration-build:cpp
 DOCKER_TTY := $(shell [ -t 0 ] && echo -t)
-DOCKER_CARGO = docker run --rm -i $(DOCKER_TTY) -u $(shell id -u):$(shell id -g) \
-	-e HOME=/tmp -e CARGO_HOME=/workspace/target/.cargo-home -e RUSTUP_TOOLCHAIN=$(RUST_CHANNEL) \
-	-e WEBCONFIG_PORT -v $(CURDIR):/workspace -w /workspace $(RUST_IMAGE) cargo
-HOST_CARGO := $(if $(wildcard $(HOME)/.cargo/bin/cargo),$(HOME)/.cargo/bin/cargo,cargo)
-CARGO ?= $(if $(filter 1,$(BUILD_IN_DOCKER)),$(DOCKER_CARGO),$(HOST_CARGO))
+IN_BUILD = docker run --rm -i $(DOCKER_TTY) -u $(shell id -u):$(shell id -g) \
+	-e HOME=/tmp -v $(CURDIR):/workspace -w /workspace $(BUILD_IMAGE)
+BUILD_DIR ?= build
+CMAKE_FLAGS ?=
+SOURCES = find engine daemon tests -name '*.cpp' -o -name '*.h'
 WEBCONFIG_PORT ?= 8443
 export WEBCONFIG_PORT
-TARGETS := x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
-# Pinned channel, read straight from rust-toolchain.toml so this target can't
-# drift from the pin.
-RUST_CHANNEL := $(shell grep -m1 '^channel' rust-toolchain.toml | sed -E 's/.*"([^"]*)".*/\1/')
 
-.PHONY: help build test lint fmt vendor release-artifacts run run-mock stop clean check toolchain
+.PHONY: help build test test-sanitize lint fmt run run-mock stop clean check
 
-# Bare `make` builds the production webconfigd Docker image (fleet default).
+test: ## Engine + HTTP tests (fake sysroot, no hardware)
+	$(IN_BUILD) sh -c 'cmake -S . -B $(BUILD_DIR) -G Ninja $(CMAKE_FLAGS) && cmake --build $(BUILD_DIR) && ctest --test-dir $(BUILD_DIR) --output-on-failure -j"$$(nproc)"'
 
+test-sanitize: ## The tests under AddressSanitizer and UBSan
+	$(MAKE) test BUILD_DIR=build-asan CMAKE_FLAGS=-DWEBCONFIG_SANITIZE=ON
 
-test: ## Engine + HTTP integration tests (fake sysroot, no hardware)
-	$(CARGO) test --workspace --all-targets
+lint: ## cppcheck + clang-format check
+	$(IN_BUILD) sh -c "cppcheck --quiet --error-exitcode=1 --enable=warning,performance,portability --std=c++17 --suppress=missingIncludeSystem --suppress=normalCheckLevelMaxBranches -I engine/include -I daemon/src engine/src daemon/src && $(SOURCES) | xargs clang-format --dry-run --Werror"
 
-lint: ## clippy -D warnings + rustfmt --check
-	$(CARGO) clippy --workspace --all-targets -- -D warnings
-	$(CARGO) fmt --all -- --check
+fmt: ## Format the sources in place
+	$(IN_BUILD) sh -c "$(SOURCES) | xargs clang-format -i"
 
-fmt: ## Format the workspace in place
-	$(CARGO) fmt --all
+run: docker-build ## Run the image, persistent state in ./data (https://localhost:$$WEBCONFIG_PORT)
+	@mkdir -p data
+	docker run --rm -i $(DOCKER_TTY) -u $(shell id -u):$(shell id -g) -p "$$WEBCONFIG_PORT:8443" \
+		-v $(CURDIR)/data:/data arches-webconfigd
 
-# Regenerate vendored sources for offline builds (spec §2). Run after any
-# dependency change; commit the result.
-vendor: ## Regenerate the vendored offline crate tarball
-	$(CARGO) vendor --versioned-dirs vendor
-
-# Package the release artifacts webconfigd.bb fetches (source + vendor
-# tarballs) and print their real SHA-256 checksums (Checkpoint 3.2). Requires
-# `make vendor` to have been run at least once.
-release-artifacts: ## Package release tarballs + compute real checksums for webconfigd.bb
-	@./tools/release-artifacts.sh
-
-# Mock mode: run against a tempdir fake sysroot so no hardware is required and
-# no host side effects occur (spec §6). Vitals read as zeros; backends are
-# mocks. The tempdir is wiped by the OS on reboot; state does not persist.
-run-mock: ## Run against a tempdir fake sysroot (mock backends, no hardware)
-	WEBCONFIG_SYSROOT=$$(mktemp -d) \
-	WEBCONFIG_DATA_DIR=$$WEBCONFIG_SYSROOT/data \
-	RUST_LOG=info \
-	$(HOST_CARGO) run -p webconfigd -- --
+run-mock: docker-build ## Run against a throw-away fake sysroot (mock backends, no hardware)
+	docker run --rm -i $(DOCKER_TTY) -p "$$WEBCONFIG_PORT:8443" \
+		-e WEBCONFIG_SYSROOT=/tmp/sysroot -e WEBCONFIG_DATA_DIR=/tmp/sysroot/data arches-webconfigd
 
 # Stop the process holding the default daemon port, or an overridden
 # WEBCONFIG_PORT. A clear port is already in the desired state.
-stop: ## Stop the container (make run) or bare daemon on WEBCONFIG_PORT
-	@if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx webconfigd; then \
-		echo '==> stopping webconfigd container'; \
-		$(MAKE) -C docker stop; \
-		exit 0; \
-	fi; \
-	case "$$WEBCONFIG_PORT" in \
+stop: ## Stop the process listening on WEBCONFIG_PORT (default: 8443)
+	@case "$$WEBCONFIG_PORT" in \
 		[1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9]) ;; \
 		*) echo "WEBCONFIG_PORT must be an integer between 1 and 65535" >&2; exit 2 ;; \
 	esac; \
@@ -132,39 +75,46 @@ stop: ## Stop the container (make run) or bare daemon on WEBCONFIG_PORT
 		echo "Unable to inspect port $$WEBCONFIG_PORT" >&2; exit $$status; \
 	fi
 
-clean: ## Remove target/
-	$(CARGO) clean
+clean: ## Remove build directories
+	rm -rf build build-asan
 
 # ── Docker (fleet-standard build) ────────────────────────────────────────────
 # The default build is the production container image (daemon + frontend +
 # schemas + board manifest) — see docker/Dockerfile. `make build` = Docker.
-# Cross builds (arm64/armv7) and container logs/clean stay in
-# docker/Makefile: `make -C docker build-arm64`, `make -C docker logs`, …
 
-build: ## Build the production webconfigd image in Docker (fleet default)
+.PHONY: docker-build docker-build-arm64 docker-build-armv7 docker-run docker-stop docker-logs docker-clean
+
+build: docker-build ## Build the production webconfigd image in Docker (fleet default)
+
+docker-build: ## Build the production webconfigd image (host arch)
 	$(MAKE) -C docker build IMAGE_NAME=arches-webconfigd
 
-# Publish 8443 on every host interface so the UI is reachable from other
-# machines on the LAN (https://<host-ip>:8443). First boot generates a
-# self-signed TLS cert into the `webconfig-data` volume — accept the browser
-# warning. Stop it with `make stop`.
-run: ## Run the webconfigd container, publish port 8443 on the LAN
-	@$(MAKE) -C docker run IMAGE_NAME=arches-webconfigd
-	@sleep 1; \
-	lan_ip=$$(hostname -I 2>/dev/null | awk '{print $$1}'); \
-	if [ -z "$$lan_ip" ]; then \
-		lan_ip=$$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($$i=="src") print $$(i+1)}' | head -1); \
-	fi; \
-	echo; \
-	echo '  ==> webconfig UI:  https://localhost:8443'; \
-	if [ -n "$$lan_ip" ]; then \
-		echo "                     https://$$lan_ip:8443   (local network)"; \
-	fi; \
-	echo '  ==> self-signed TLS on first boot — accept the browser warning'; \
-	echo '  ==> stop it with: make stop'
+docker-build-arm64: ## Cross-build the arm64 webconfigd image (Raspberry Pi 5 / Zynq MPSoC)
+	$(MAKE) -C docker build-arm64 IMAGE_NAME=arches-webconfigd
+
+docker-build-armv7: ## Cross-build the armv7 webconfigd image (32-bit Pi 2/3-class)
+	$(MAKE) -C docker build-armv7 IMAGE_NAME=arches-webconfigd
+
+docker-run: ## Run the container (production, port 8443)
+	$(MAKE) -C docker run IMAGE_NAME=arches-webconfigd
+
+docker-stop: ## Stop and remove the container
+	$(MAKE) -C docker stop
+
+docker-logs: ## Tail container logs
+	$(MAKE) -C docker logs
+
+docker-clean: ## Remove the built image
+	$(MAKE) -C docker clean IMAGE_NAME=arches-webconfigd
 
 # Convenience alias: full validation gate (§9 step 6).
 check: build test lint ## Full validation gate: build (Docker) && test && lint
+
+# ── Fleet-standard aliases ────────────────────────────────────────────────────
+# Same verbs mean the same thing in every repo; these forward to this
+# repo's own targets rather than duplicating their recipes.
+.PHONY: format
+format: fmt ## Alias for fmt
 
 # ── Help ──────────────────────────────────────────────────────────────────────
 # Targets are self-documenting: text after `## ` on a target line is picked up
@@ -180,14 +130,11 @@ help: ## Show this help
 # Default target: Docker build
 all: build
 
-# Cargo targets need the build container first when building in Docker.
-.PHONY: rust-image
-ifeq ($(BUILD_IN_DOCKER),1)
-build release test lint fmt vendor check: rust-image
-endif
-rust-image: docker-install ## Build the cargo build container (once per pinned channel)
-	@docker image inspect $(RUST_IMAGE) >/dev/null 2>&1 || \
-		docker build --build-arg RUST_VERSION=$(RUST_CHANNEL) -t $(RUST_IMAGE) -f docker/rust-build.Dockerfile docker
+# Targets that compile need the build container first.
+.PHONY: build-env
+test lint fmt: build-env
+build-env: docker-install ## Build the C++ build container (compiler + Drogon)
+	DOCKER_BUILDKIT=1 docker build --target build-env -t $(BUILD_IMAGE) -f docker/Dockerfile .
 
 # Host prerequisites. Never uses sudo: Docker must already be installed and
 # the current user must be in the docker group. Everything else (buildx,

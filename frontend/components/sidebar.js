@@ -1,77 +1,71 @@
-// Left navigation sidebar — category sections with links, plus the
-// collapse/expand control at its foot (the control belongs to the sidebar,
-// not the main-page topbar).
-
 import { el } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 
 /**
- * Sidebar({ navItems, onNavigate, onToggle }) -> { element, setActive, setCollapsed }
- * navItems: [{ id, label, icon, category }]
+ * Sidebar({ sections, pagesOf, onNavigate }) -> { element, setActive, refresh }
+ *
+ * One entry per task section. A section opens the page last visited in it
+ * (or its first page); the section's other pages are tabs above the content.
+ * `pagesOf(sectionId)` returns the pages visible to this session, so a
+ * section with none (e.g. no admin role, no declared hardware) is hidden.
  */
-export function Sidebar({ navItems, onNavigate, onToggle }) {
-    const links = new Map();
+export function Sidebar({ sections, pagesOf, onNavigate }) {
+  const links = new Map();
+  const lastVisited = new Map();
+  const nav = el('nav', { class: 'sidebar-nav', 'aria-label': 'Main' });
+  let activeSection = null;
 
-    const groupedItems = new Map();
-    for (const item of navItems) {
-        const category = item.category || 'Configuration';
-        if (!groupedItems.has(category)) groupedItems.set(category, []);
-        groupedItems.get(category).push(item);
+  function targetOf(sectionId) {
+    const pages = pagesOf(sectionId);
+    const last = lastVisited.get(sectionId);
+    return pages.some(p => p.id === last) ? last : (pages[0] && pages[0].id);
+  }
+
+  function refresh() {
+    links.clear();
+    const items = sections.filter(section => pagesOf(section.id).length).map((section) => {
+      // The real href keeps right-click / open-in-new-tab working; a plain
+      // click goes through onNavigate so the unsaved-changes guard runs
+      // before the page changes.
+      const link = el('a', {
+        href: `#/${targetOf(section.id)}`,
+        class: 'sidebar-link',
+        'data-section': section.id,
+        onclick: (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+          e.preventDefault();
+          const target = targetOf(section.id);
+          if (target && onNavigate) onNavigate(target);
+        },
+      }, icon(section.icon), el('span', { class: 'label' }, section.label));
+      links.set(section.id, link);
+      return link;
+    });
+    nav.replaceChildren(...items);
+    if (activeSection) markActive(activeSection);
+  }
+
+  function markActive(sectionId) {
+    for (const [id, link] of links) {
+      const isActive = id === sectionId;
+      link.classList.toggle('active', isActive);
+      if (isActive) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     }
+  }
 
-    const nav = el('nav', { class: 'sidebar-nav', 'aria-label': 'Main' },
-        ...[...groupedItems].flatMap(([category, items]) => [
-            el('div', { class: 'sidebar-section-label' }, category),
-            ...items.map((item) => {
-                // preventDefault: the real `href` is there for right-click/"open
-                // in new tab"/accessibility, but a plain click must go through
-                // onNavigate() so the router's unsaved-changes guard runs first.
-                const link = el('a', {
-                    href: `#/${item.id}`,
-                    class: 'sidebar-link',
-                    'data-route': item.id,
-                    onclick: (e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
-                        e.preventDefault();
-                        onNavigate && onNavigate(item.id);
-                    },
-                }, icon(item.icon), el('span', { class: 'label' }, item.label));
-                links.set(item.id, link);
-                return link;
-            }),
-        ]));
-
-    // Collapse/expand control, owned by the sidebar. The chevron flips
-    // direction via CSS when the shell gets `sidebar-collapsed` (layout.css).
-    const toggleBtn = el('button', {
-        type: 'button',
-        class: 'sidebar-toggle',
-        title: 'Collapse navigation',
-        'aria-label': 'Collapse navigation',
-        'aria-expanded': 'true',
-    }, icon('chevronLeft', { size: 16 }));
-    if (onToggle) toggleBtn.addEventListener('click', onToggle);
-
-    const footer = el('div', { class: 'sidebar-footer' }, toggleBtn);
-    const element = el('aside', { class: 'sidebar', id: 'sidebar' }, nav, footer);
-
-    function setActive(routeId) {
-        for (const [id, link] of links) {
-            const isActive = id === routeId;
-            link.classList.toggle('active', isActive);
-            if (isActive) link.setAttribute('aria-current', 'page');
-            else link.removeAttribute('aria-current');
-        }
+  /** setActive(sectionId, routeId): highlight the section, remember the page. */
+  function setActive(sectionId, routeId) {
+    activeSection = sectionId;
+    if (sectionId && routeId) {
+      lastVisited.set(sectionId, routeId);
+      const link = links.get(sectionId);
+      if (link) link.setAttribute('href', `#/${routeId}`);
     }
+    markActive(sectionId);
+  }
 
-    // setCollapsed(bool) — app.js calls this after toggling the shell class
-    // so the button's label flips (Collapse ↔ Expand navigation). Mobile
-    // ignores it: the drawer header is hidden and the topbar hamburger opens it.
-    function setCollapsed(collapsed) {
-        toggleBtn.title = collapsed ? 'Expand navigation' : 'Collapse navigation';
-        toggleBtn.setAttribute('aria-label', toggleBtn.title);
-        toggleBtn.setAttribute('aria-expanded', String(!collapsed));
-    }
-
-    return { element, setActive, setCollapsed };
+  const element = el('aside', { class: 'sidebar', id: 'sidebar' }, nav);
+  refresh();
+  return { element, setActive, refresh };
 }

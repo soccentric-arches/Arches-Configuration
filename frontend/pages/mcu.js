@@ -8,20 +8,19 @@ import { Button } from '../components/button.js';
 import { EmptyState } from '../components/empty-state.js';
 import { renderSchemaForm } from '../components/schema-form.js';
 import { ActionList, ActionRow } from '../components/action-row.js';
-import { DataItem } from '../components/data-item.js';
 
 export async function render(api, store) {
     const data = await api.get('/api/v1/io');
     const mcu = (data.manifest || []).find(peripheral => peripheral.kind === 'mcu');
     if (!mcu) {
         return el('div', {},
-            el('div', { class: 'page-header' }, el('h1', {}, 'MCU'), el('p', {}, 'Companion microcontroller settings and firmware.')),
+            el('div', { class: 'page-header' }, el('h1', {}, 'MCU')),
             EmptyState({ title: 'No companion MCU on this board' }));
     }
 
     const mcuData = await api.get('/api/v1/io/mcu').catch(() => ({ config: data.config && data.config.mcu }));
     const mcuCfg = mcuData.config || (data.config && data.config.mcu) || {};
-    const enabled = Toggle({ label: 'Enable companion MCU', checked: mcuCfg.enabled === true });
+    const enabled = Toggle({ label: 'Enable companion MCU', checked: mcuCfg.enabled !== false });
     const version = Field({ label: 'Firmware version' });
     const firmwareFile = el('input', { type: 'file', accept: '.bin,application/octet-stream', class: 'input' });
     const signatureFile = el('input', { type: 'file', accept: '.sig,application/octet-stream', class: 'input' });
@@ -36,22 +35,10 @@ export async function render(api, store) {
             settings = schemaForm.element;
         }
     }
-    // Enable-before-configure: the hardware enable toggle locks firmware
-    // staging and the settings form — the server rejects configuration writes
-    // for a disabled MCU (409), so the UI mirrors the gate.
-    const syncMcuLocks = () => {
-        const on = enabled.get();
-        version.input.disabled = !on;
-        firmwareFile.disabled = !on;
-        signatureFile.disabled = !on;
-        if (schemaForm) schemaForm.setLocked(!on);
-    };
-    enabled.input.addEventListener('change', syncMcuLocks);
-    syncMcuLocks();
 
     const firmwareCard = Card({
         title: mcu.human_name || 'Companion MCU',
-        subtitle: `Signed firmware staging for ${mcu.device}.`,
+        subtitle: `Current firmware: ${mcuCfg.firmware_version || 'unknown'} · ${mcu.device}`,
         footer: ActionList(ActionRow('Flash firmware', 'Upload the signed firmware image and its detached signature; the server verifies the signature against the board-manifest trust anchor before flashing.', Button({
             onClick: async () => {
                 if (!version.get()) { store.toast('Enter a firmware version', 'error'); return; }
@@ -71,17 +58,14 @@ export async function render(api, store) {
                 } catch (e) { store.toast(e.message, 'error'); }
             },
         }, 'Verify + flash'))),
-    }, DataItem(mcuCfg.firmware_version || 'unknown', 'Current firmware', 'Version reported by the installed companion MCU.'), el('div', { class: 'toggle-stack' }, enabled.wrap), settings, version.wrap,
+    }, el('div', { class: 'toggle-stack' }, enabled.wrap), settings, version.wrap,
         el('label', { class: 'field' }, el('span', { class: 'field-label' }, 'Firmware image (.bin)'), firmwareFile),
         el('label', { class: 'field' }, el('span', { class: 'field-label' }, 'Detached signature (.sig)'), signatureFile));
 
     const saveSettings = async () => {
         const config = data.config || {};
         await api.put('/api/v1/io', {
-            serial: config.serial || [], serial_enabled: config.serial_enabled === true,
-            can: config.can || [], can_enabled: config.can_enabled === true,
-            gpio: config.gpio || [], gpio_enabled: config.gpio_enabled === true,
-            cameras: config.cameras || [], cameras_enabled: config.cameras_enabled === true,
+            serial: config.serial || [], can: config.can || [], gpio: config.gpio || [], cameras: config.cameras || [],
             mcu: { kind: mcuCfg.kind || 'stm32', enabled: enabled.get(), firmware_version: mcuCfg.firmware_version, settings: schemaForm ? schemaForm.getValue() : mcuCfg.settings || {} },
             board_leds: config.board_leds || {},
         });
@@ -89,7 +73,7 @@ export async function render(api, store) {
     };
 
     return el('div', {},
-        el('div', { class: 'page-header' }, el('h1', {}, 'MCU'), el('p', {}, 'Configure the companion microcontroller and stage signed firmware.')),
+        el('div', { class: 'page-header' }, el('h1', {}, 'MCU')),
         firmwareCard,
         Card({ title: 'MCU actions', subtitle: 'Persist settings separately from firmware staging.' }, ActionList(ActionRow('Save MCU settings', 'Persist the settings defined by the board manifest schema.', Button({ onClick: saveSettings }, 'Save settings')))));
 }

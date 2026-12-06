@@ -1,87 +1,59 @@
-// Top bar: brand (home button + board identity), page title, search, theme
-// switch, session, logout. Navigation lives in the sidebar; on narrow
-// screens the hamburger here opens it as an off-canvas drawer.
-
 import { el } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { XLogo } from './logo.js';
 import { Button } from './button.js';
-import { ThemeSwitch } from './theme-switch.js';
+import { LogoMark, PRODUCT_NAME } from './logo.js';
 
-/** Topbar({ onToggleSidebar, onOpenPalette, onLogout, onHome }) -> { element, setTitle, setBadge, setSession, setBoard } */
-export function Topbar({ onToggleSidebar, onOpenPalette, onLogout, onHome }) {
+/** Topbar({ onToggleSidebar, onOpenPalette, onLogout, statusStrip }) -> { element, setTitle, setSession } */
+export function Topbar({ onToggleSidebar, onOpenPalette, onLogout, statusStrip }) {
+  const sectionCrumb = el('span', { class: 'page-crumb', hidden: true });
   const title = el('span', { class: 'page-title' }, '');
-  const badge = el('span', { class: 'badge badge-info', hidden: true });
-  const session = el('span', { class: 'muted text-sm' });
-  // Mobile-only: opens the off-canvas drawer.
+  const session = el('span', { class: 'topbar-session' });
+  const desktopToggle = Button({
+    variant: 'ghost', size: 'sm', icon: 'menu', title: 'Collapse navigation',
+    onClick: onToggleSidebar,
+  });
+  desktopToggle.classList.add('sidebar-desktop-toggle');
   const mobileToggle = Button({
     variant: 'ghost', size: 'sm', icon: 'menu', title: 'Open navigation',
     onClick: onToggleSidebar,
   });
   mobileToggle.classList.add('sidebar-mobile-toggle');
 
-  // Brand block doubles as the board identity header AND the home button:
-  // app name over device model + serial (setBoard, below).
-  const brandSub = el('span', { class: 'brand-sub', hidden: true });
-  const brand = el('button', {
-    type: 'button', class: 'topbar-brand',
-    title: 'Go to overview', 'aria-label': 'Go to overview',
-    onclick: onHome,
-  },
-    el('span', { class: 'logo-mark' }, XLogo({ size: 30 })),
-    el('span', { class: 'brand-text-group' },
-      el('span', { class: 'brand-text' }, 'XConfig'),
-      brandSub));
+  const brand = el('a', { class: 'topbar-brand', href: '#/overview', 'aria-label': `${PRODUCT_NAME} overview` },
+    LogoMark(),
+    el('span', { class: 'brand-text' }, PRODUCT_NAME));
 
   const searchTrigger = el('button', {
     type: 'button', class: 'btn btn-outline search-trigger', onclick: onOpenPalette,
-    'aria-label': 'Search pages and actions',
-  }, el('span', { class: 'search-trigger-copy' }, icon('search', { size: 15 }), el('span', { class: 'search-trigger-label' }, 'Search pages and actions')),
+    'aria-label': 'Search pages and actions', title: 'Search pages and actions (Ctrl K)',
+  }, icon('search', { size: 15 }), el('span', { class: 'search-trigger-label' }, 'Search'),
     el('kbd', { class: 'cmdk-hint-kbd' }, 'Ctrl K'));
-
   const logoutButton = Button({
     variant: 'ghost', size: 'sm', icon: 'logout', title: 'Log out', onClick: onLogout,
   });
   logoutButton.classList.add('topbar-logout');
 
-  const themeSwitch = ThemeSwitch();
-
-  const element = el('div', { class: 'topbar' },
+  const element = el('header', { class: 'topbar' },
     brand,
+    desktopToggle,
     mobileToggle,
-    el('div', { class: 'topbar-heading' }, title),
-    badge,
+    el('div', { class: 'topbar-heading' }, sectionCrumb, title),
     el('div', { class: 'spacer' }),
+    statusStrip ? statusStrip.element : null,
     searchTrigger,
-    themeSwitch,
     session,
     logoutButton);
 
   return {
     element,
-    setTitle: (t) => {
-      if (title.textContent === t) return;
-      title.textContent = t;
-      // Re-trigger the slide-in so route changes feel fluid (see base.css).
-      title.classList.remove('page-title-enter');
-      void title.offsetWidth;
-      title.classList.add('page-title-enter');
-    },
-    setBadge: (t) => {
-      if (t) { badge.textContent = t.toUpperCase(); badge.hidden = false; }
-      else badge.hidden = true;
+    setTitle: (page, section) => {
+      title.textContent = page;
+      sectionCrumb.textContent = section || '';
+      sectionCrumb.hidden = !section;
     },
     setSession: (username, role) => {
-      session.textContent = username ? `${username} · ${role || ''}` : '';
-    },
-    // setBoard(info) — payload of GET /api/v1/system/info: model (falling
-    // back to board name / platform) plus serial; hidden when unknown.
-    setBoard: (info) => {
-      const model = info && (info.model || info.board_name || info.platform) || '';
-      const serial = info && info.serial_number ? ` · SN ${info.serial_number}` : '';
-      const text = `${model}${serial}`;
-      brandSub.textContent = text;
-      brandSub.hidden = !text;
+      session.textContent = username || '';
+      session.title = username ? `Signed in as ${username} (${role || 'no role'})` : '';
     },
   };
 }
