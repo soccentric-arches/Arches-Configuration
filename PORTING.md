@@ -1,7 +1,7 @@
 # Port of Arches-Configuration from Rust to C++17 / Drogon
 
 The Rust implementation has been removed. This C++ tree is the common baseline
-shared by the SoCcentric product Configuration repos (derived from
+shared by the SOCCENTRIC product Configuration repos (derived from
 Zion-Configuration); the previous Rust version stays in git history.
 
 ## Goal and rules
